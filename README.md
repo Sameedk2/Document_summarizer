@@ -1,69 +1,122 @@
-# Marginalia: frontend
+# AI Document Summarizer
 
-React + TypeScript frontend for the AI Document Summarizer backend (`../backend`).
-It talks to the real API only: no mocks, no duplicated backend logic.
+An AI-powered document summarization application built with React and FastAPI. Upload PDF, DOCX, TXT and Markdown documents and generate structured summaries using xAI's Grok models, with key points, topics, action items, caveats and source references.
 
-## Run it
+**Stack:** FastAPI · Python 3.12 · Pydantic v2 · HTTPX · xAI Grok · React · TypeScript · Vite · Tailwind CSS v4 · TanStack Query · Motion · Pytest
+
+## Features
+
+- Upload PDF, DOCX, TXT and Markdown with strict file validation
+- Structured summaries with title, overview, executive summary, key points, topics and action items
+- Page-level source references for PDF documents
+- Single-pass summarization for shorter documents and map-reduce for longer documents
+- Sentence-aware chunking with overlap and page metadata
+- Pydantic schema validation with automatic repair retries for invalid AI responses
+- Customizable summary length and writing style
+- Document library with browser local storage
+- Light and dark themes
+- Rate limiting, structured logging and consistent API errors
+
+## Quick start
 
 ```bash
-# 1. backend (from ../backend), with your key
-XAI_API_KEY=... uvicorn app.main:create_app --factory --port 8000
+# Backend
+cd backend
+python -m venv .venv
+source .venv/bin/activate
+pip install -r requirements-dev.txt
+cp .env.example .env
+# Add XAI_API_KEY to .env
+uvicorn app.main:create_app --factory --reload --port 8000
 
-# 2. frontend
+# Frontend (new terminal)
 cd frontend
 npm install
-npm run dev            # http://localhost:5173
+npm run dev
 ```
 
-In development Vite proxies `/api` and `/health` to `http://localhost:8000`, so there is no CORS
-setup. Other scripts: `npm run build`, `npm run preview`, `npm run typecheck`, `npm test`.
+Web: [http://localhost:5173](http://localhost:5173)
 
-## What the backend does and does not provide (so the UI matches it)
+API docs: [http://localhost:8000/docs](http://localhost:8000/docs)
 
-| Backend reality | Frontend behaviour |
-|---|---|
-| `POST /api/v1/documents/upload`, `GET /documents/{id}`, `POST /documents/{id}/summarize`, `GET /documents/{id}/summary`, `GET /health` | One typed function each in `src/lib/api/documents.ts` |
-| **No authentication** | `src/lib/auth.ts` attaches a bearer token if one is set (`VITE_API_TOKEN` or the access dialog) and opens the dialog on any 401/403. Dormant until a gateway or backend auth exists |
-| **No "list documents" endpoint** | `src/lib/library.ts` remembers uploads in this browser's `localStorage`; live status is fetched per document, only for rows in view (stays inside the rate limit) |
-| Summarization is one blocking call, no progress events | Honest indeterminate state with elapsed time; the page also polls `status: processing` so a reload mid-run recovers |
-| Documents live in server memory | A 404 on a remembered document shows "Not on the server" and offers removal |
-| Error envelope `{error: {code, message, request_id, details}}` and `Retry-After` | `describeError` gives every code specific copy; request IDs are copyable; rate-limit errors count down |
+Requires Python 3.12+, Node.js and an xAI API key for summarization.
 
 ## Architecture
 
+```text
+backend/
+  app/
+    api/             routes, dependencies and responses
+    core/            configuration, security, errors and logging
+    models/          Pydantic schemas and domain models
+    services/        extraction, chunking and summarization
+    repositories/    document storage and repository interfaces
+    prompts/         summarization prompts
+    utils/           file validation and text processing
+  tests/             backend test suite
+
+frontend/
+  src/
+    lib/api/         typed API client, endpoints and error handling
+    hooks/           queries, upload state and theme
+    components/      UI primitives and feature components
+    pages/           Home, Document, Library and NotFound
 ```
-src/
-  config.ts                  env + limits (single source)
-  lib/api/                   client.ts (fetch, XHR upload, timeouts, error mapping)
-                             documents.ts (the endpoint list), errors.ts, types.ts (mirror backend schemas)
-  lib/                       auth, library store, formatting, markdown export
-  hooks/                     TanStack Query hooks, upload state machine, theme, timers
-  components/ui|layout|...   primitives and feature components
-  pages/                     Home, Document, Library, NotFound (lazy-loaded routes)
+
+The frontend communicates exclusively with the backend API. Components use hooks rather than calling `fetch` directly. Vite proxies `/api` and `/health` to the backend during development, avoiding separate CORS configuration.
+
+## AI summarization
+
+- **Short documents:** A single structured Grok API call generates the summary.
+- **Long documents:** Map-reduce processing splits documents into overlapping chunks, summarizes them in parallel, consolidates notes when necessary, and generates the final summary.
+- **Validation:** Every AI response is checked against Pydantic schemas, with automatic repair retries for invalid output.
+- **Source references:** Page references are checked against available document pages.
+
+These safeguards reduce hallucinations but do not eliminate them. Important claims should be verified against the original document.
+
+## Testing
+
+- **Backend:** 112 automated tests covering extraction, validation, chunking, summarization, rate limiting and API behaviour.
+- **Frontend:** `npm test`, `npm run typecheck` and `npm run build`.
+- **AI provider:** All backend tests mock the xAI API; no real API calls are made during testing.
+
+## Security
+
+- Strict file validation using extensions, MIME types and content inspection
+- Upload size limits and DOCX zip-bomb protection
+- API keys loaded through environment variables
+- Secrets and document content excluded from application logs
+- Sanitized filenames and UUID-based file storage
+- Consistent error responses without exposed stack traces
+- Per-client rate limiting, with stricter limits for summarization
+
+Authentication and per-user document authorization are not implemented yet.
+
+## Frontend
+
+```bash
+cd frontend
+npm install
+npm run dev
+npm run build
+npm run preview
+npm run typecheck
+npm test
 ```
 
-Components never call `fetch`; they use hooks, and hooks use `api`.
+## Deployment
 
-## Design system (SKILL.md)
+```bash
+cd backend
+docker build -t ai-document-summarizer .
+docker run -d -p 8000:8000 \
+  -e XAI_API_KEY="$XAI_API_KEY" \
+  -v summarizer-uploads:/data/uploads \
+  ai-document-summarizer
+```
 
-Design read: AI document summarizer for professionals who must verify what they read, in an
-editorial "blue pencil" language, on Tailwind v4 + Geist + Motion + Phosphor.
-Dials: variance 7, motion 5, density 4.
+For production, serve the frontend and API behind a reverse proxy with HTTPS. Set `VITE_API_BASE_URL` at build time if the API uses a separate origin and configure the backend's `CORS_ALLOW_ORIGINS` accordingly.
 
-- One accent (blue pencil, `#2a45c9` light / `#8fa5ff` dark); cool paper and navy ink, not cream or pure black
-- Light and dark themes via tokens, following the system setting with a manual toggle
-- Shape rule: pills for actions and chips, 12px controls and nested regions, 20px surfaces
-- Geist only; no all-caps labels, no mono data labels, no middle dots, no em dashes, no arrows in buttons
-- The one memorable element: summaries read like a proof, with a sticky "Sources" margin beside the prose
-- Motion is limited to responses to actions (drop zone, sliding selection, copy confirmation) and one
-  reveal when a summary arrives; `prefers-reduced-motion` is honoured
-- Accessibility: skip link, native radio/checkbox/dialog/details semantics, visible focus, live regions
+## Notes
 
-Known deviations from SKILL.md: it scopes itself to landing pages and says dashboards and product UI
-are out of scope, so the "real photography" rule is not applied; there are no images in this build.
-
-## Production
-
-`npm run build` outputs `dist/`. Either serve `dist/` and the API behind one reverse proxy (no config
-needed), or set `VITE_API_BASE_URL` at build time and add the site's origin to the backend's
-`CORS_ALLOW_ORIGINS`. The SPA needs a fallback to `index.html` for client-side routes.
+Document metadata and summaries are currently stored in memory and are lost when the backend restarts. Original uploaded files are stored separately. Scanned PDFs requiring OCR are not supported. Summaries are AI-generated and should be checked against their source documents.
